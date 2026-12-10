@@ -1,6 +1,5 @@
 {
   "default_workspace": "demo-app",
-  "reports_dir": "reports",
   "audit_log_path": "logs/audit.jsonl",
   "max_output_chars": 60000,
   "allow_git_push": false,

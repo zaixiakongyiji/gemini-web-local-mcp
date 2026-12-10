@@ -18,7 +18,7 @@
 | 维度 | 桌面端本地 Agent（IDE / CLI） | `gemini-web-local-mcp`（Gemini 网页端 / 手机端） |
 |---|---|---|
 | **典型场景** | 大规模多文件重构、深度终端交互、长期驻留开发 | 手机/平板随时查代码与改小补丁、借助网页端订阅额度读码评审、结合 `@Deep research` 做深度架构调研 |
-| **`@Deep research` 联动** | 无法直接调用网页端 `@Deep research` 闭环 | 后台深度调研期间**零弹窗**直读本地代码、Git 与 `.agents/skills`，并自动落盘 Markdown 报告到本机 |
+| **`@Deep research` 联动** | 无法直接调用网页端 `@Deep research` 闭环 | 后台深度调研期间**零弹窗**直读本地代码、Git 与 `.agents/skills`（受云端容器限制，Deep Research 仅挂载只读工具，只查不写） |
 | **移动与跨设备访问** | 绑定本机桌面环境 | 电脑开机挂隧道，手机 App / 平板 / 另一台设备浏览器随时接入指定项目白名单 |
 | **安全与暴露边界** | 拥有本机广泛 Shell 与全局配置权限 | 严格限制在 `workspaces.json` 白名单目录、纯项目级 Skill、高熵路径密钥、七层纵深防护 |
 | **配置维护成本** | 随 IDE 环境管理 | 3 分钟启动，支持 `workspace add / remove` 免重启热生效 |
@@ -36,7 +36,7 @@
 - [Cloudflare 生产安全加固指南](#cloudflare-生产安全加固指南)
 - [`workspaces.json` 完整配置项参考](#workspacesjson-完整配置项参考)
 - [CLI 全命令参数速查](#cli-全命令参数速查)
-- [15 个 MCP 工具完整参考与实战示例](#15-个-mcp-工具完整参考与实战示例)
+- [14 个 MCP 工具完整参考与实战示例](#14-个-mcp-工具完整参考与实战示例)
   - [三档 `ToolAnnotations` 权限表与网页端审批机制](#三档-toolannotations-权限表与网页端审批机制)
   - [项目级 `.agents/skills` 渐进式加载规范](#项目级-agentsskills-渐进式加载规范)
   - [3 个高频实战工作流与 Prompt 示例](#3-个高频实战工作流与-prompt-示例)
@@ -52,7 +52,7 @@
 flowchart LR
     subgraph Cloud["Google Cloud（Gemini 网页端 / 手机端 / Deep Research）"]
         Web["Gemini Chat<br/>(@Gemini Web Local MCP)"]
-        DR["@Deep research<br/>(后台自主只读 + 报告回传)"]
+        DR["@Deep research<br/>(调研期后台零弹窗只读查码)"]
     end
 
     subgraph Ingress["HTTPS 公网入口（任选其一）"]
@@ -70,7 +70,6 @@ flowchart LR
         PS["ProjectSkills<br/>(&lt;workspace&gt;/.agents/skills)"]
         FS["工作区沙箱 &amp; CRLF 原子补丁引擎"]
         Exec["进程树托管 (Win32 Job Object / 进程组)<br/>Wait-Then-Background &amp; 文件增量轮询"]
-        Rep["Deep Research Markdown 收件箱"]
     end
 
     Web --> Ingress
@@ -82,7 +81,6 @@ flowchart LR
     WS --> PS
     WS --> FS
     WS --> Exec
-    WS --> Rep
 ```
 
 **关键协议与工程设计要点**：
@@ -170,7 +168,7 @@ brew install cloudflared
 2. **名称（Name）**：填写 `Gemini Web Local MCP`。
 3. **服务器地址（URL）**：粘贴终端输出的完整 HTTPS 地址（含 `/mcp/<secret>`）。
 4. **身份验证（Authentication）**：选择 **None / 无**（鉴权由 256-bit 高熵路径密钥完成）。
-5. 保存后即可看到全部 **15 个工具**同步成功。新建对话并在输入框中挂载 `@Gemini Web Local MCP` 即可开始协作。
+5. 保存后即可看到全部 **14 个工具**同步成功。新建对话并在输入框中挂载 `@Gemini Web Local MCP` 即可开始协作。
 
 > **免重启热管理工作区**：`WorkspaceRegistry` 每次调用前按文件 `mtime` 热重载 `workspaces.json`。服务运行期间，可在另一个终端随时执行 `workspace add / remove / list`，**无需重启服务，也不会断开当前的 `trycloudflare.com` 临时隧道**。
 
@@ -373,7 +371,6 @@ gemini-web-local-mcp serve --rotate-secret --tunnel-token-env --public-hostname 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
 | `default_workspace` | `string \| null` | `null` | 默认工作区别名；当工具调用未传 `workspace` 且存在多个工作区时使用。仅注册 1 个工作区时会自动兜底。 |
-| `reports_dir` | `string` | `"reports"` | `submit_research_report` 默认落盘目录（相对配置文件所在目录，或填绝对路径）。 |
 | `audit_log_path` | `string` | `"logs/audit.jsonl"` | 脱敏 JSONL 审计日志输出路径。 |
 | `max_output_chars` | `integer` (`>= 1000`) | `60000` | 单次工具返回的最大文本字符数，超限时自动头尾截断熔断，防止撑爆模型上下文。 |
 | `allow_git_push` | `boolean` | `false` | 全局是否允许 `git_mutate(action="push")`，默认严格关闭。 |
@@ -477,14 +474,14 @@ gemini-web-local-mcp serve [OPTIONS]
 
 ---
 
-## 15 个 MCP 工具完整参考与实战示例
+## 14 个 MCP 工具完整参考与实战示例
 
 ### 三档 `ToolAnnotations` 权限表与网页端审批机制
 
 Gemini 网页端依据 MCP 规范的 `ToolAnnotations` 自动分层呈现审批交互：
 
 - **只读感知层（7 个）**：**首次即零弹窗静默直通**，同时允许 `@Deep research` 在长时间后台研究中自主调用。
-- **受控变更层（5 个）**：首次调用弹出两键审批（允许本次 / 拒绝）；第二次或后续弹窗会出现 **「始终允许（Always allow）」** 选项，勾选后该工具**跨全新对话永久免弹窗直通**。
+- **受控变更层（4 个）**：首次调用弹出两键审批（允许本次 / 拒绝）；第二次或后续弹窗会出现 **「始终允许（Always allow）」** 选项，勾选后该工具**跨全新对话永久免弹窗直通**。
 - **高危执行与回收站层（3 个）**：标注 `destructiveHint=True`，网页端与手机端**每次执行均保留强审批确认**。
 
 | 权限分层与 `ToolAnnotations` | 工具名 | 核心参数 | 功能与安全边界 |
@@ -496,11 +493,10 @@ Gemini 网页端依据 MCP 规范的 `ToolAnnotations` 自动分层呈现审批�
 | | `read_files` | `targets`, `workspace` | 单次批量读取多个文件或指定行区间，返回带行号内容、原始字节 `sha256`、`encoding` 与 `CRLF`/`LF` 换行符类型 |
 | | `git_inspect` | `action`, `workspace`, `paths`, `ref`, `staged`, `limit`, `stat_only` | `shell=False` + `--` 参数隔离，安全查询 `status`、`diff`、`log`、`show`、`branches` |
 | | `poll_job` | `job_id`, `offset`, `wait_sec` | 按字节 `offset` 阻塞最多 `30s` 增量拉取后台任务日志与退出状态（零弹窗持续跟进耗时构建） |
-| **受控变更层（5 个）**<br>`readOnlyHint=False`<br>`destructiveHint=False`<br>支持网页端「始终允许」跨会话免弹窗 | `apply_patch` | `patches`, `workspace` | 多文件多 hunk 原子补丁：强制校验 `expected_sha256` 乐观锁、`LF` 归一化唯一匹配、还原原文件 `CRLF`/`LF` 与 BOM，任一失败整体回滚 |
+| **受控变更层（4 个）**<br>`readOnlyHint=False`<br>`destructiveHint=False`<br>支持网页端「始终允许」跨会话免弹窗 | `apply_patch` | `patches`, `workspace` | 多文件多 hunk 原子补丁：强制校验 `expected_sha256` 乐观锁、`LF` 归一化唯一匹配、还原原文件 `CRLF`/`LF` 与 BOM，任一失败整体回滚 |
 | | `write_file` | `path`, `content`, `workspace`, `overwrite`, `expected_sha256`, `encoding`, `newline` | 创建新文件，或凭 `overwrite=True` + `expected_sha256` 原子覆写现有文件 |
 | | `run_task` | `task`, `workspace`, `wait_sec` | 仅允许执行 `workspaces.json` 中预设的 `tasks` 白名单命令，支持 Wait-Then-Background（≤40s） |
 | | `git_mutate` | `action`, `workspace`, `files`, `message`, `branch`, `remote` | 显式文件列表 `stage`（硬禁 `.` / `-A` / `--all`）、`unstage`、`commit`、`create_branch`、`switch_branch`；硬禁 `reset` / `restore` / `checkout --` / `clean` / `rebase` / `--amend`；默认禁 `push` |
-| | `submit_research_report` | `title`, `markdown_content`, `job_id`, `summary`, `sources`, `tags`, `workspace`, `subpath` | 将 Markdown 研究报告（≤2 MB）与引用源元数据（`.md` + `.meta.json`）原子落盘到 `reports_dir` 或指定工作区子目录 |
 | **高危执行与回收站层（3 个）**<br>`readOnlyHint=False`<br>`destructiveHint=True`<br>每次网页/手机端强审批 | `run_command` | `command`, `workspace`, `cwd`, `wait_sec` | 在指定工作区目录执行任意命令，托管于进程树（Windows 下绑定 Win32 Job Object）+ Wait-Then-Background（≤40s） |
 | | `control_job` | `action`, `job_id` | 查询任务状态（`status`）或通过 `TerminateJobObject` / 进程组信号一键终止整棵进程树（`kill`） |
 | | `delete_path` | `path`, `workspace` | 严禁物理删除，仅通过 `send2trash` 移入操作系统回收站，并禁止删除工作区根目录与 `.git` |
@@ -547,13 +543,15 @@ description: 后端目录约定、数据库迁移规范与本地测试命令
 
 **预期工具链**：`list_workspaces` → `load_skill` → `search_code` → `read_files` → `apply_patch`（校验 `sha256` 原子落盘）→ `run_task(task="test")` → `git_inspect(action="diff")`。
 
-#### 实战 2：`@Deep research` 边读本地私有代码边全网调研并自动落盘报告
+#### 实战 2：`@Deep research` 结合本地私有代码与项目规范做全网深度调研
 
 在 Gemini 网页端开启 **`@Deep research`**，同时说明目标工作区：
 
-> 请结合我本地 `demo` 工作区的架构代码（通过已挂载的 Gemini Web Local MCP 只读工具查看目录、核心模块和 `pyproject.toml`），对比调研当前主流的 Python 异步任务队列方案与我们现有代码的迁移成本。研究完成后，调用 `submit_research_report` 将完整方案报告保存到 `demo` 工作区的 `docs/research` 子目录。
+> 请结合我本地 `demo` 工作区的架构代码和项目规范（通过已挂载的 Gemini Web Local MCP 只读工具查看目录、项目 Skill、核心模块和 `pyproject.toml`），对比调研当前主流的 Python 异步任务队列方案与我们现有代码的迁移成本，并在报告中结合具体模块路径给出分阶段改造建议。
 
-**预期闭环**：Deep Research 后台研究期间**零弹窗**自主读取本地私有源码并结合全网资料交叉论证，结束后调用 `submit_research_report` 在本地自动生成带引用来源的 `.md` + `.meta.json` 文档，本地 IDE 编码代理可直接读取落地。
+**预期闭环**：Deep Research 后台研究期间**零弹窗**自主调用只读工具（`list_workspaces`、`load_skill`、`list_dir`、`search_code`、`read_files`、`git_inspect`）读取本地私有源码与项目规范，并结合全网资料交叉论证，最终在网页端生成完整深度调研报告。
+
+> **运行时边界说明**：`@Deep research` 调研容器仅挂载 `readOnlyHint=True` 的 7 个只读工具，成稿阶段及同一 Deep Research 会话下方追问均不注入外部 MCP 工具声明（只查不写）；如需在网页端直接落盘文档，可在普通对话（不开启 `@Deep research`）中使用 `write_file`。
 
 #### 实战 3：耗时构建 / 全量测试的 Wait-Then-Background + 零弹窗轮询
 

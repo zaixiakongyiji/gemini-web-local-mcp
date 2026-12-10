@@ -1,4 +1,4 @@
-"""全部 15 个工具 Schema 扁平化、outputSchema 禁用与三档 ToolAnnotations 校验测试。"""
+"""全部 14 个工具 Schema 扁平化、outputSchema 禁用与三档 ToolAnnotations 校验测试。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ EXPECTED_CONTROLLED_TOOLS: frozenset[str] = frozenset(
         "write_file",
         "run_task",
         "git_mutate",
-        "submit_research_report",
     }
 )
 EXPECTED_DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
@@ -108,15 +107,15 @@ class TestInlineJsonSchemaDefs:
 
 
 class TestAllRegisteredToolSchemasAndAnnotations:
-    """检查 `create_mcp_server(...)` 注册的全部 15 个工具 Schema 与三档权限注解。"""
+    """检查 `create_mcp_server(...)` 注册的全部 14 个工具 Schema 与三档权限注解。"""
 
     @pytest.mark.asyncio
-    async def test_all_15_tools_flattened_and_three_tier_annotations(self, tmp_path: Path) -> None:
+    async def test_all_14_tools_flattened_and_three_tier_annotations(self, tmp_path: Path) -> None:
         registry = WorkspaceRegistry(tmp_path / "workspaces.json")
         mcp = create_mcp_server(registry)
         try:
             tools = await mcp.list_tools()
-            assert len(tools) == 15
+            assert len(tools) == 14
 
             names = {t.name for t in tools}
             assert names == EXPECTED_ALL_TOOLS
@@ -152,7 +151,7 @@ class TestAllRegisteredToolSchemasAndAnnotations:
                     )
 
             assert len(readonly_names) == 7
-            assert len(controlled_names) == 5
+            assert len(controlled_names) == 4
             assert len(destructive_names) == 3
             assert readonly_names == EXPECTED_READONLY_TOOLS
             assert controlled_names == EXPECTED_CONTROLLED_TOOLS

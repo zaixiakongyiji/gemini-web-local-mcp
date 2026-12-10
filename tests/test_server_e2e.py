@@ -167,7 +167,7 @@ async def test_full_server_security_and_tool_roundtrips(
                 assert get_session_id() is not None
 
                 tools_res = await session.list_tools()
-                assert len(tools_res.tools) == 15
+                assert len(tools_res.tools) == 14
 
                 # 2a. list_workspaces
                 ws_payload = _extract_json_text(await session.call_tool("list_workspaces", {}))
@@ -293,32 +293,7 @@ async def test_full_server_security_and_tool_roundtrips(
                 assert Path(trashed_paths[0]).resolve() == (repo_dir / "scratch.txt").resolve()
                 assert not (repo_dir / "scratch.txt").exists()
 
-                # 2g. submit_research_report（落盘到 reports_dir 并清洗恶意 job_id）
-                rep_payload = _extract_json_text(
-                    await session.call_tool(
-                        "submit_research_report",
-                        {
-                            "title": "Architecture Review",
-                            "markdown_content": "# Report\n\nAll checks passed.\n",
-                            "job_id": "../../evil_report_01",
-                            "summary": "Short summary",
-                            "sources": ["https://example.com/spec"],
-                            "tags": ["e2e", "mcp"],
-                        },
-                    )
-                )
-                assert rep_payload["ok"] is True
-                assert ".." not in rep_payload["job_id"]
-                saved_md = registry.resolve_reports_dir() / rep_payload["markdown_file"]
-                saved_meta = registry.resolve_reports_dir() / rep_payload["metadata_file"]
-                assert saved_md.is_file()
-                assert saved_meta.is_file()
-                assert "All checks passed." in saved_md.read_text(encoding="utf-8")
-                meta_obj = json.loads(saved_meta.read_text(encoding="utf-8"))
-                assert meta_obj["title"] == "Architecture Review"
-                assert meta_obj["sources"] == ["https://example.com/spec"]
-
-                # 2h. run_task 预设任务执行
+                # 2g. run_task 预设任务执行
                 task_payload = _extract_json_text(
                     await session.call_tool("run_task", {"workspace": "demo", "task": "echo", "wait_sec": 10})
                 )

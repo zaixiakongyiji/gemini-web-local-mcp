@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from gemini_web_local_mcp.config import WorkspaceRegistry
+from gemini_web_local_mcp.config import BridgeConfig, WorkspaceRegistry, init_config_file
 from gemini_web_local_mcp.security import (
     AuditLogger,
     PathTraversalError,
@@ -84,6 +84,35 @@ class TestWorkspaceResolution:
 
         with pytest.raises(WorkspaceNotFoundError, match="ghost"):
             resolve_workspace_path(registry, "ghost", "app.py", allow_missing=True)
+
+    def test_legacy_reports_dir_ignored_and_not_emitted(self, tmp_path: Path) -> None:
+        """旧版 workspaces.json 中残留的 reports_dir 字段应向后兼容忽略，且新配置不再输出该字段。"""
+        init_path = tmp_path / "fresh_workspaces.json"
+        init_config_file(init_path)
+        init_data = json.loads(init_path.read_text(encoding="utf-8"))
+        assert "reports_dir" not in init_data
+        assert "reports_dir" not in BridgeConfig.model_fields
+
+        ws = tmp_path / "legacy_ws"
+        ws.mkdir(parents=True, exist_ok=True)
+        legacy_cfg = tmp_path / "legacy_workspaces.json"
+        legacy_cfg.write_text(
+            json.dumps(
+                {
+                    "default_workspace": "demo",
+                    "reports_dir": "reports",
+                    "workspaces": {"demo": {"path": str(ws)}},
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        registry = WorkspaceRegistry(legacy_cfg)
+        assert not hasattr(registry.config, "reports_dir")
+        assert "reports_dir" not in registry.config.model_dump(mode="json")
+        alias, _entry, resolved_root = registry.resolve_workspace_entry()
+        assert alias == "demo"
+        assert resolved_root == ws.resolve()
 
 
 class TestPathTraversalAndWindowsGuards:
