@@ -7,7 +7,7 @@
 
 将 **Gemini 网页端 / 手机端（含 `@Deep research`）** 安全桥接到本机开发环境的 **Streamable HTTP（`2025-11-25`）MCP 服务**。
 
-无需 OAuth 复杂配置、无需重启即可热增删项目工作区，开箱即用支持**免费 `trycloudflare.com` 临时隧道**与**自有固定域名一键切换**，并原生适配 Gemini 网页端三档 `ToolAnnotations` 审批模型：只读工具零弹窗直通（允许 `@Deep research` 在后台研究期间自主读取本地私有代码与项目级 Skill），受控变更工具支持网页端「始终允许」跨会话免弹窗，高危命令与回收站删除保留每次强审批护栏。
+无需 OAuth 复杂配置、无需重启即可热增删项目工作区，开箱即用支持**免费 `trycloudflare.com` 临时隧道**与**自有固定域名一键切换**，并按 MCP 规范标注 `ToolAnnotations` 读写语义：7 个只读工具（`readOnlyHint=True`）在 Gemini 网页端首次即零弹窗直通（同时允许 `@Deep research` 在后台研究期间自主读取本地私有代码与项目级 Skill）；8 个变更与执行工具（`readOnlyHint=False`）默认 `Always ask` 按工具粒度弹窗审批（可按需对补丁、预设任务等高频受控工具点「始终允许」，对 `run_command`、`control_job` 与 `delete_path` 保持「允许一次」每次确认）。
 
 ---
 
@@ -37,7 +37,7 @@
 - [`workspaces.json` 完整配置项参考](#workspacesjson-完整配置项参考)
 - [CLI 全命令参数速查](#cli-全命令参数速查)
 - [15 个 MCP 工具完整参考与实战示例](#15-个-mcp-工具完整参考与实战示例)
-  - [三档 `ToolAnnotations` 权限表与网页端审批机制](#三档-toolannotations-权限表与网页端审批机制)
+  - [ToolAnnotations 权限标注与网页端真实审批机制](#toolannotations-权限标注与网页端真实审批机制)
   - [项目级 `.agents/skills` 渐进式加载规范](#项目级-agentsskills-渐进式加载规范)
   - [3 个高频实战工作流与 Prompt 示例](#3-个高频实战工作流与-prompt-示例)
 - [七层安全架构详解](#七层安全架构详解)
@@ -479,13 +479,19 @@ gemini-web-local-mcp serve [OPTIONS]
 
 ## 15 个 MCP 工具完整参考与实战示例
 
-### 三档 `ToolAnnotations` 权限表与网页端审批机制
+### ToolAnnotations 权限标注与网页端真实审批机制
 
-Gemini 网页端依据 MCP 规范的 `ToolAnnotations` 自动分层呈现审批交互：
+服务端按 MCP 规范为 15 个工具标注了三类 `ToolAnnotations` 语义（供支持细粒度标注的 MCP 客户端区分只读、受控变更与高危操作），但经实测，**Gemini 网页端现行运行时仅按 `readOnlyHint` 划分为两档，且审批严格按工具名生效、不检查参数内容**：
 
-- **只读感知层（7 个）**：**首次即零弹窗静默直通**，同时允许 `@Deep research` 在长时间后台研究中自主调用。
-- **受控变更层（5 个）**：调用时弹出审批卡（不允许 / 允许一次 / 始终允许）；点击 **「始终允许（Always allow）」** 后该工具**跨全新对话永久免弹窗直通**。
-- **高危执行与回收站层（3 个）**：标注 `destructiveHint=True`，网页端与手机端**每次执行均保留强审批确认**。
+- **`Read only`（7 个，`readOnlyHint=True`）**：**首次即零弹窗静默直通**，同时允许 `@Deep research` 在长时间后台研究中自主调用。
+- **`Write / delete`（8 个，`readOnlyHint=False`）**：Gemini 网页端当前**不区分 `destructiveHint=True` 与 `destructiveHint=False`**；全部 8 个工具均默认 `Always ask`，每次调用弹出完全相同的三键审批卡（**`不允许 / 允许一次 / 始终允许`**，即 `Don't allow / Allow once / Always allow`）。
+
+> [!WARNING]
+> **高危工具审批边界（请勿对高危工具点「始终允许」）**：
+> Gemini 网页端的授权粒度**只认工具名，不审具体命令或路径参数**（并非本地 IDE 编码代理那种区分 `pytest` 与 `rm -rf` 的命令级审批），且本服务端不会弹出二次本地确认框。
+> - **一旦对任意 `Write / delete` 工具（包括 `run_command`、`control_job`、`delete_path`）点击「始终允许（`Always allow`）」**，后续所有该工具调用都会**免弹窗直接执行**（`delete_path` 仅受服务端内置的 `send2trash` 回收站机制及禁止删工作区根目录/`.git`/敏感文件规则约束）。
+> - **推荐用法**：仅对受服务端 `sha256` 乐观锁、预设 `tasks` 白名单或高危 Git 子命令拦截保护的 5 个受控变更工具（`apply_patch`、`write_file`、`run_task`、`git_mutate`、`submit_research_report`）按需点「始终允许」；**对 `run_command`、`control_job`、`delete_path` 请始终点「允许一次（`Allow once`）」**以保留每次调用前的人工确认。
+> - **误点恢复方式**：若不慎点了「始终允许」，可随时前往 Gemini 网页端 **`Customize → Connectors → Gemini Web Local MCP`**，将对应工具的权限从 `Always allow` 改回 `Always ask`。
 
 | 权限分层与 `ToolAnnotations` | 工具名 | 核心参数 | 功能与安全边界 |
 |---|---|---|---|
@@ -501,7 +507,7 @@ Gemini 网页端依据 MCP 规范的 `ToolAnnotations` 自动分层呈现审批�
 | | `run_task` | `task`, `workspace`, `wait_sec` | 仅允许执行 `workspaces.json` 中预设的 `tasks` 白名单命令，支持 Wait-Then-Background（≤40s） |
 | | `git_mutate` | `action`, `workspace`, `files`, `message`, `branch`, `remote` | 显式文件列表 `stage`（硬禁 `.` / `-A` / `--all`）、`unstage`、`commit`、`create_branch`、`switch_branch`；硬禁 `reset` / `restore` / `checkout --` / `clean` / `rebase` / `--amend`；默认禁 `push` |
 | | `submit_research_report` | `title`, `markdown_content`, `job_id`, `summary`, `sources`, `tags`, `workspace`, `subpath` | 将 Markdown 研究报告（≤2 MB）与引用源元数据（`.md` + `.meta.json`）原子落盘到 `reports_dir` 或指定工作区子目录 |
-| **高危执行与回收站层（3 个）**<br>`readOnlyHint=False`<br>`destructiveHint=True`<br>每次网页/手机端强审批 | `run_command` | `command`, `workspace`, `cwd`, `wait_sec` | 在指定工作区目录执行任意命令，托管于进程树（Windows 下绑定 Win32 Job Object）+ Wait-Then-Background（≤40s） |
+| **高危执行与回收站层（3 个）**<br>`readOnlyHint=False`<br>`destructiveHint=True`<br>网页端同样归入 Write / delete 三键弹窗（只认工具名不审参数；建议仅点「允许一次」保持 Always ask） | `run_command` | `command`, `workspace`, `cwd`, `wait_sec` | 在指定工作区目录执行任意命令，托管于进程树（Windows 下绑定 Win32 Job Object）+ Wait-Then-Background（≤40s） |
 | | `control_job` | `action`, `job_id` | 查询任务状态（`status`）或通过 `TerminateJobObject` / 进程组信号一键终止整棵进程树（`kill`） |
 | | `delete_path` | `path`, `workspace` | 严禁物理删除，仅通过 `send2trash` 移入操作系统回收站，并禁止删除工作区根目录与 `.git` |
 
@@ -576,7 +582,7 @@ description: 后端目录约定、数据库迁移规范与本地测试命令
 | **L3 主机与健康边界** | 配置 `public_hostname` 自动启用 DNS Rebinding `Host` 校验（拒绝伪造 Host 返回 `421`）+ `/health` 仅放行直连回环且无 `CF-Connecting-IP`/`X-Forwarded-For` 头的本机请求 | DNS Rebinding 攻击、公网健康端点信息泄露 |
 | **L4 工作区路径沙箱** | 严格白名单工作区 + 阻断 `..` 穿越、符号链接/目录联接逃逸（强制 `resolved.is_relative_to(ws_root)`）、Windows 保留设备名（`CON`/`NUL`/`COM1` 等）与 NTFS ADS（`:stream`） | 目录穿越、跨项目越权读写 |
 | **L5 敏感文件双向隔离** | 读写与补丁双向拦截 `.env`、`.env.*`（显式放行 `.env.example`）、`*.pem`/`*.key`/`*.pfx`、`id_rsa*`/`id_ed25519*`、`.git/hooks/**`、`.git/config`；纯项目级 Skill 绝不访问全局目录 | 私钥/环境变量泄露、Git Hook 持久化注入 |
-| **L6 执行与变更护栏** | `ToolAnnotations` 三档审批；`apply_patch` 乐观锁 `sha256` + 原子提交；`git_mutate` 硬禁 `add .`/`-A`/`reset`/`restore`/`clean`/`rebase`/`--amend` 且默认禁 `push`；`delete_path` 仅移入回收站；Win32 Job Object 托管进程树 | 误改覆盖、历史破坏、不可逆删文件、僵尸进程锁文件 |
+| **L6 执行与变更护栏** | `ToolAnnotations` 读写分离（只读零弹窗 / 写删默认 Always ask 按工具名授权）；`apply_patch` 乐观锁 `sha256` + 原子提交；`git_mutate` 硬禁 `add .`/`-A`/`reset`/`restore`/`clean`/`rebase`/`--amend` 且默认禁 `push`；`delete_path` 仅移入回收站；Win32 Job Object 托管进程树 | 误改覆盖、历史破坏、不可逆删文件、僵尸进程锁文件 |
 | **L7 可观测与密钥脱敏** | 60K 字符输出熔断防撑爆上下文；关闭 Uvicorn 原始 access log 防 URL 密钥刷屏；`logs/audit.jsonl` 自动脱敏路径密钥与敏感字段；Zero Trust Tunnel Token 仅经子进程 `TUNNEL_TOKEN` 环境变量注入并脱敏子进程日志 | 凭据落盘泄露、命令行 `argv` 泄密、上下文溢出 |
 
 ---
