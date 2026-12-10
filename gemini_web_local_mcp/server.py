@@ -19,6 +19,7 @@ from gemini_web_local_mcp.security import AuditLogger
 from gemini_web_local_mcp.tools_exec import register_exec_tools
 from gemini_web_local_mcp.tools_fs import register_fs_tools
 from gemini_web_local_mcp.tools_git import register_git_tools
+from gemini_web_local_mcp.tools_research import register_research_tools
 
 # 对齐 Google 云端 60 分钟 Mcp-Session-Id 复用池并留出 10 分钟安全余量
 SESSION_IDLE_TIMEOUT_SECONDS = 4200.0
@@ -26,8 +27,8 @@ SESSION_IDLE_TIMEOUT_SECONDS = 4200.0
 SERVER_INSTRUCTIONS = (
     "Gemini Web Local MCP bridges Gemini Web/Mobile and @Deep research to explicitly registered local "
     "development workspaces on the user's machine. "
-    "During @Deep research, only the 7 readOnlyHint=True tools are mounted so research can autonomously "
-    "inspect local code, Git history, and project skills without write access. "
+    "During @Deep research runs, only the 7 readOnlyHint=True tools are mounted for read-only inspection of "
+    "local code, Git history, and project skills. "
     "Workflow guidelines: "
     "(1) Start by calling list_workspaces() to see registered workspace aliases, current Git branches, preset tasks, "
     "and each project's .agents/skills summaries (list_workspaces reloads workspaces.json live without restart). "
@@ -36,7 +37,10 @@ SERVER_INSTRUCTIONS = (
     "(4) Prefer batching file reads with read_files and applying atomic edits via apply_patch using the exact sha256 "
     "returned by read_files. "
     "(5) For builds and tests, prefer run_task (whitelisted preset tasks) over run_command; if a command returns "
-    "status='running' with a job_id, use zero-popup poll_job(job_id, offset) until completion."
+    "status='running' with a job_id, use zero-popup poll_job(job_id, offset) until completion. "
+    "(6) In normal chats or follow-up turns after a completed Deep Research report, call submit_research_report "
+    "to save the full Markdown report and companion .meta.json metadata (title, summary, sources, tags, sha256) "
+    "into reports_dir or a workspace subpath."
 )
 
 ASGIApp = Callable[[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]], Callable[[dict[str, Any]], Awaitable[None]]], Awaitable[None]]
@@ -129,7 +133,7 @@ def create_mcp_server(
     allowed_hosts: list[str] | None = None,
     public_hostname: str | None = None,
 ) -> FastMCP:
-    """组装注册全部 14 个工具、扁平化 Schema 且预置 4200s 会话池的 FastMCP 实例。"""
+    """组装注册全部 15 个工具、扁平化 Schema 且预置 4200s 会话池的 FastMCP 实例。"""
     effective_secret = secret if (secret is not None and secret.strip()) else registry.get_secret()
     effective_job_manager = job_manager if job_manager is not None else JobManager()
     effective_audit_logger = (
@@ -155,10 +159,11 @@ def create_mcp_server(
         transport_security=transport_security,
     )
 
-    # 注册全部 14 个工具（7 只读 + 4 受控变更 + 3 高危）
+    # 注册全部 15 个工具（7 只读 + 5 受控变更 + 3 高危）
     register_fs_tools(mcp, registry, effective_audit_logger)
     register_git_tools(mcp, registry, effective_audit_logger)
     register_exec_tools(mcp, registry, effective_job_manager, effective_audit_logger)
+    register_research_tools(mcp, registry, effective_audit_logger)
 
     # 递归内联全部 $defs/$ref 并关闭 outputSchema
     flatten_fastmcp_tool_schemas(mcp)

@@ -81,6 +81,7 @@ class BridgeConfig(BaseModel):
     """桥接服务全局配置（对应 workspaces.json）。"""
 
     default_workspace: str | None = None
+    reports_dir: str = "reports"
     audit_log_path: str = "logs/audit.jsonl"
     max_output_chars: int = Field(default=60000, ge=1000)
     allow_git_push: bool = False
@@ -293,6 +294,13 @@ class WorkspaceRegistry:
         if entry is not None and entry.allow_git_push is not None:
             return entry.allow_git_push
         return cfg.allow_git_push
+
+    def resolve_reports_dir(self) -> Path:
+        """解析 Deep Research 报告默认输出目录。"""
+        raw = Path(self.config.reports_dir).expanduser()
+        if not raw.is_absolute():
+            raw = self.base_dir / raw
+        return raw.resolve()
 
     def resolve_audit_log_path(self) -> Path:
         """解析脱敏审计日志文件路径。"""

@@ -85,34 +85,29 @@ class TestWorkspaceResolution:
         with pytest.raises(WorkspaceNotFoundError, match="ghost"):
             resolve_workspace_path(registry, "ghost", "app.py", allow_missing=True)
 
-    def test_legacy_reports_dir_ignored_and_not_emitted(self, tmp_path: Path) -> None:
-        """旧版 workspaces.json 中残留的 reports_dir 字段应向后兼容忽略，且新配置不再输出该字段。"""
+    def test_reports_dir_active_and_resolved_relative_to_config(self, tmp_path: Path) -> None:
+        """reports_dir 应为 BridgeConfig 活跃字段，且相对路径按配置文件所在目录解析。"""
         init_path = tmp_path / "fresh_workspaces.json"
         init_config_file(init_path)
         init_data = json.loads(init_path.read_text(encoding="utf-8"))
-        assert "reports_dir" not in init_data
-        assert "reports_dir" not in BridgeConfig.model_fields
+        assert init_data["reports_dir"] == "reports"
+        assert "reports_dir" in BridgeConfig.model_fields
 
-        ws = tmp_path / "legacy_ws"
-        ws.mkdir(parents=True, exist_ok=True)
-        legacy_cfg = tmp_path / "legacy_workspaces.json"
-        legacy_cfg.write_text(
+        cfg_dir = tmp_path / "nested_cfg"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        cfg_path = cfg_dir / "workspaces.json"
+        cfg_path.write_text(
             json.dumps(
                 {
-                    "default_workspace": "demo",
-                    "reports_dir": "reports",
-                    "workspaces": {"demo": {"path": str(ws)}},
+                    "reports_dir": "custom_reports/inbox",
                 },
                 indent=2,
             ),
             encoding="utf-8",
         )
-        registry = WorkspaceRegistry(legacy_cfg)
-        assert not hasattr(registry.config, "reports_dir")
-        assert "reports_dir" not in registry.config.model_dump(mode="json")
-        alias, _entry, resolved_root = registry.resolve_workspace_entry()
-        assert alias == "demo"
-        assert resolved_root == ws.resolve()
+        registry = WorkspaceRegistry(cfg_path)
+        assert registry.config.reports_dir == "custom_reports/inbox"
+        assert registry.resolve_reports_dir() == (cfg_dir / "custom_reports" / "inbox").resolve()
 
 
 class TestPathTraversalAndWindowsGuards:
