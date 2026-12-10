@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
+from gemini_web_local_mcp import security
 from gemini_web_local_mcp.config import BridgeConfig, WorkspaceRegistry, init_config_file
 from gemini_web_local_mcp.security import (
     AuditLogger,
@@ -19,6 +20,7 @@ from gemini_web_local_mcp.security import (
     resolve_workspace_path,
     truncate_output,
     truncate_output_with_meta,
+    validate_relative_path_syntax,
 )
 
 
@@ -122,7 +124,6 @@ class TestPathTraversalAndWindowsGuards:
             r"a\b\..\..\..\outside.txt",
             "/etc/passwd",
             r"\Windows\System32\drivers\etc\hosts",
-            r"C:\Windows\win.ini",
             "foo\x00bar.txt",
         ],
     )
@@ -148,7 +149,11 @@ class TestPathTraversalAndWindowsGuards:
             "sub/CON .txt",
         ],
     )
-    def test_windows_reserved_names_blocked(self, tmp_path: Path, reserved_path: str) -> None:
+    def test_windows_reserved_names_blocked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reserved_path: str
+    ) -> None:
+        if os.name != "nt":
+            monkeypatch.setattr(security, "_is_windows", lambda: True)
         ws = tmp_path / "ws"
         registry = _create_registry(tmp_path, {"demo": ws})
         with pytest.raises(PathTraversalError):
@@ -157,16 +162,68 @@ class TestPathTraversalAndWindowsGuards:
     @pytest.mark.parametrize(
         "ads_path",
         [
+            r"C:\Windows\win.ini",
             "notes.txt:hidden",
             "sub/file.txt:Zone.Identifier:$DATA",
             "dir:stream/file.txt",
         ],
     )
-    def test_ntfs_ads_blocked(self, tmp_path: Path, ads_path: str) -> None:
+    def test_ntfs_ads_blocked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ads_path: str
+    ) -> None:
+        if os.name != "nt":
+            monkeypatch.setattr(security, "_is_windows", lambda: True)
         ws = tmp_path / "ws"
         registry = _create_registry(tmp_path, {"demo": ws})
         with pytest.raises(PathTraversalError):
             resolve_workspace_path(registry, "demo", ads_path, allow_missing=True)
+
+    @pytest.mark.parametrize(
+        ("posix_path", "expected_posix"),
+        [
+            ("aux.py", "aux.py"),
+            ("sub/AUX.py", "sub/AUX.py"),
+            ("CON.txt", "CON.txt"),
+            ("sub/NUL.log", "sub/NUL.log"),
+            ("notes.txt:hidden", "notes.txt:hidden"),
+            ("logs/2026:12:10.log", "logs/2026:12:10.log"),
+            ("dir:v1/file.txt", "dir:v1/file.txt"),
+        ],
+    )
+    def test_non_windows_allows_reserved_names_and_colon_paths(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        posix_path: str,
+        expected_posix: str,
+    ) -> None:
+        """非 Windows 平台不应误拦 aux.py 等保留设备名或含冒号的合法路径。"""
+        if os.name == "nt":
+            monkeypatch.setattr(security, "_is_windows", lambda: False)
+
+        assert validate_relative_path_syntax(posix_path) == PurePosixPath(expected_posix)
+
+        ws = tmp_path / "ws"
+        registry = _create_registry(tmp_path, {"demo": ws})
+        resolved = resolve_workspace_path(registry, "demo", posix_path, allow_missing=True)
+        assert resolved.relative_path == expected_posix
+
+    @pytest.mark.skipif(os.name == "nt", reason="非 Windows 真实文件系统创建 aux.py 与含冒号路径测试")
+    @pytest.mark.parametrize("rel_path", ["aux.py", "sub/NUL.log", "logs/run:01.txt"])
+    def test_posix_real_disk_access_for_aux_and_colon_paths(
+        self, tmp_path: Path, rel_path: str
+    ) -> None:
+        """在真实 POSIX 文件系统上验证含冒号目录、aux.py 与含冒号文件名均可正常解析读取。"""
+        ws = tmp_path / "ws:colon"
+        registry = _create_registry(tmp_path, {"demo": ws})
+        target = ws / Path(*rel_path.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("posix-ok\n", encoding="utf-8")
+
+        resolved = resolve_workspace_path(registry, "demo", rel_path, allow_missing=False)
+        assert resolved.path == target.resolve()
+        assert resolved.relative_path == rel_path
+        assert resolved.path.read_text(encoding="utf-8") == "posix-ok\n"
 
     def test_junction_escape_blocked(self, tmp_path: Path) -> None:
         """在 Windows 上利用无需管理员权限的目录联接（mklink /J）验证越界读写全部被拦。"""

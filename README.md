@@ -1,5 +1,6 @@
 # gemini-web-local-mcp
 
+[![CI](https://github.com/zaixiakongyiji/gemini-web-local-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/zaixiakongyiji/gemini-web-local-mcp/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MCP 2025-11-25 Streamable HTTP](https://img.shields.io/badge/MCP-2025--11--25%20Streamable%20HTTP-0F766E)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B)](./LICENSE)
@@ -134,7 +135,7 @@ winget install Cloudflare.cloudflared
 
 ### macOS / Linux（Bash / Zsh）
 
-> **兼容性说明**：服务端已实现 POSIX 进程组（`/bin/sh` + `os.killpg`）与跨平台回收站分支，但目前仅在 Windows 10/11 完成全量真机测试，macOS / Linux 处于实验性兼容状态（需自行通过包管理器安装 `cloudflared`；路径沙箱默认统一拦截冒号 `:` 与 Windows 保留设备名）。
+> **兼容性说明**：服务端已实现 POSIX 进程组（`/bin/sh` + `os.killpg`）与跨平台回收站分支，且 Windows 保留设备名与 NTFS ADS 冒号拦截仅在 Windows（`nt`）生效（POSIX 下可正常访问 `aux.py` 与含冒号路径）；目前仅在 Windows 10/11 完成真机联调，已配置 GitHub Actions 三端（Windows / macOS / Ubuntu）`pytest` 矩阵用于自动化验证，macOS / Linux 仍标注为实验性兼容状态（需自行通过包管理器安装 `cloudflared`）。
 
 ```bash
 # 1. 克隆仓库并安装依赖
@@ -582,7 +583,7 @@ description: 后端目录约定、数据库迁移规范与本地测试命令
 | **L1 边缘网络层** | Cloudflare HTTPS 隧道（HTTP/2）+ Google Cloud ASN 白名单 WAF（`ip.src.asnum in {15169 396982 16591}`） | 公网扫描器、非 Google 来源的未授权探测 |
 | **L2 应用鉴权层** | 256-bit URL 安全高熵路径密钥（`.bridge_secret`，支持 `--rotate-secret`）+ `hmac.compare_digest` 常量时间校验 + 错路径静默空 `404`（无 `WWW-Authenticate` 头） | 暴力枚举、时序侧信道、服务指纹暴露 |
 | **L3 主机与健康边界** | 配置 `public_hostname` 自动启用 DNS Rebinding `Host` 校验（拒绝伪造 Host 返回 `421`）+ `/health` 仅放行直连回环且无 `CF-Connecting-IP`/`X-Forwarded-For` 头的本机请求 | DNS Rebinding 攻击、公网健康端点信息泄露 |
-| **L4 工作区路径沙箱** | 严格白名单工作区 + 阻断 `..` 穿越、符号链接/目录联接逃逸（强制 `resolved.is_relative_to(ws_root)`）、Windows 保留设备名（`CON`/`NUL`/`COM1` 等）与 NTFS ADS（`:stream`） | 目录穿越、跨项目越权读写 |
+| **L4 工作区路径沙箱** | 严格白名单工作区 + 阻断 `..` 穿越、符号链接/目录联接逃逸（强制 `resolved.is_relative_to(ws_root)`）；Windows（`nt`）平台额外阻断保留设备名（`CON`/`NUL`/`COM1` 等）与盘符/NTFS ADS（`:stream`） | 目录穿越、跨项目越权读写 |
 | **L5 敏感文件双向隔离** | 读写与补丁双向拦截 `.env`、`.env.*`（显式放行 `.env.example`）、`*.pem`/`*.key`/`*.pfx`、`id_rsa*`/`id_ed25519*`、`.git/hooks/**`、`.git/config`；纯项目级 Skill 绝不访问全局目录 | 私钥/环境变量泄露、Git Hook 持久化注入 |
 | **L6 执行与变更护栏** | `ToolAnnotations` 读写分离（只读零弹窗 / 写删默认 Always ask 按工具名授权）；`apply_patch` 乐观锁 `sha256` + 原子提交；`git_mutate` 硬禁 `add .`/`-A`/`reset`/`restore`/`clean`/`rebase`/`--amend` 且默认禁 `push`；`delete_path` 仅移入回收站；Win32 Job Object 托管进程树 | 误改覆盖、历史破坏、不可逆删文件、僵尸进程锁文件 |
 | **L7 可观测与密钥脱敏** | 60K 字符输出熔断防撑爆上下文；关闭 Uvicorn 原始 access log 防 URL 密钥刷屏；`logs/audit.jsonl` 自动脱敏路径密钥与敏感字段；Zero Trust Tunnel Token 仅经子进程 `TUNNEL_TOKEN` 环境变量注入并脱敏子进程日志 | 凭据落盘泄露、命令行 `argv` 泄密、上下文溢出 |

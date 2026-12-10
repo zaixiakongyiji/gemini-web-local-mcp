@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import time
 from pathlib import Path
@@ -183,6 +184,88 @@ def test_windows_job_object_kills_grandchild_and_unlocks_file(tmp_path: Path) ->
         # 孙进程已被彻底终止，文件锁应立即可删
         lock_file.unlink()
         assert not lock_file.exists()
+    finally:
+        mgr.shutdown()
+
+
+def _is_pid_alive_posix(pid: int) -> bool:
+    """在 POSIX 平台上检查指定 PID 是否仍存活。"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 进程组真实进程树测试仅运行在 macOS / Linux")
+def test_posix_process_group_kills_grandchild(tmp_path: Path) -> None:
+    """POSIX 下 /bin/sh 派生孙进程 python：验证后台轮询与 kill_job 级联终止整棵进程组。"""
+    child_script = tmp_path / "hold_posix.py"
+    child_script.write_text(
+        "\n".join(
+            [
+                "import os, time",
+                "print(f'GRANDCHILD_PID={os.getpid()}', flush=True)",
+                "print('STAGE_1', flush=True)",
+                "time.sleep(0.2)",
+                "print('STAGE_2', flush=True)",
+                "time.sleep(30)",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    # 追加 `; true` 防止 sh 对单条命令执行 exec 优化，确保存在两层父子进程树
+    sh_cmd = f'"{sys.executable}" "{child_script}"; true'
+
+    mgr = JobManager(log_dir=tmp_path / "job_logs_posix", reap_interval_sec=60.0)
+    try:
+        snap = mgr.start_job(
+            workspace="demo",
+            cwd=tmp_path,
+            command=sh_cmd,
+            wait_sec=0.15,
+            max_wait_sec=5.0,
+        )
+        assert snap.status == "running"
+        assert snap.pid is not None
+        parent_pid = snap.pid
+
+        collected = snap.output
+        offset = snap.next_offset
+        deadline = time.monotonic() + 12.0
+        while ("STAGE_2" not in collected or "GRANDCHILD_PID=" not in collected) and time.monotonic() < deadline:
+            res = mgr.poll_job(snap.job_id, offset=offset, wait_sec=2.0)
+            collected += res.output
+            offset = res.next_offset
+
+        assert "GRANDCHILD_PID=" in collected
+        assert "STAGE_1" in collected
+        assert "STAGE_2" in collected
+
+        grandchild_pid: int | None = None
+        for line in collected.splitlines():
+            if line.strip().startswith("GRANDCHILD_PID="):
+                grandchild_pid = int(line.strip().split("=", 1)[1])
+                break
+        assert grandchild_pid is not None
+        assert grandchild_pid != parent_pid
+        assert _is_pid_alive_posix(parent_pid)
+        assert _is_pid_alive_posix(grandchild_pid)
+
+        killed = mgr.kill_job(snap.job_id)
+        assert killed.status == "killed"
+
+        reap_deadline = time.monotonic() + 3.0
+        while (
+            _is_pid_alive_posix(parent_pid) or _is_pid_alive_posix(grandchild_pid)
+        ) and time.monotonic() < reap_deadline:
+            time.sleep(0.05)
+
+        assert not _is_pid_alive_posix(parent_pid)
+        assert not _is_pid_alive_posix(grandchild_pid)
     finally:
         mgr.shutdown()
 

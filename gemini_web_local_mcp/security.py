@@ -76,6 +76,11 @@ class ResolvedPath:
         return str(self.path)
 
 
+def _is_windows() -> bool:
+    """判断当前运行平台是否为 Windows（nt）。"""
+    return os.name == "nt"
+
+
 def has_windows_reserved_name(rel_path: str | Path) -> bool:
     """检查路径任一分段是否命中 Windows 保留设备名。"""
     normalized = str(rel_path).replace("\\", "/")
@@ -100,7 +105,7 @@ def has_ntfs_ads(raw_path: str, *, allow_windows_drive: bool = False) -> bool:
 
 
 def validate_relative_path_syntax(rel_path: str) -> PurePosixPath:
-    """校验相对路径语法安全性，拦截绝对路径、`..`、NUL 字节、ADS 与保留设备名。"""
+    """校验相对路径语法安全性，拦截绝对路径、`..`、NUL 字节；Windows（nt）下额外拦截盘符/ADS 与保留设备名。"""
     if "\x00" in rel_path:
         raise PathTraversalError("路径包含非法 NUL 字节")
 
@@ -108,8 +113,10 @@ def validate_relative_path_syntax(rel_path: str) -> PurePosixPath:
     if trimmed in ("", "."):
         return PurePosixPath(".")
 
-    # 相对路径禁止出现任何冒号（同时拦截盘符路径 C:\... 与 NTFS ADS file:stream）
-    if has_ntfs_ads(trimmed, allow_windows_drive=False):
+    is_win = _is_windows()
+
+    # 仅在 Windows（nt）下禁止相对路径出现冒号（同时拦截盘符路径 C:\... 与 NTFS ADS file:stream）
+    if is_win and has_ntfs_ads(trimmed, allow_windows_drive=False):
         raise PathTraversalError(f"路径包含非法冒号（禁止盘符或 NTFS ADS）: {rel_path!r}")
 
     normalized = trimmed.replace("\\", "/")
@@ -121,7 +128,8 @@ def validate_relative_path_syntax(rel_path: str) -> PurePosixPath:
         if part == "..":
             raise PathTraversalError(f"禁止使用 '..' 进行路径穿越: {rel_path!r}")
 
-    if has_windows_reserved_name(normalized):
+    # 仅在 Windows（nt）下拦截保留设备名，避免非 Windows 误伤 aux.py 等常规文件
+    if is_win and has_windows_reserved_name(normalized):
         raise PathTraversalError(f"路径命中 Windows 保留设备名: {rel_path!r}")
 
     return PurePosixPath(*raw_parts) if raw_parts else PurePosixPath(".")
@@ -213,7 +221,7 @@ def _ensure_within_root(candidate: Path, root: Path, display_label: str) -> Path
     if not resolved.is_relative_to(root_resolved):
         raise PathTraversalError(f"解析后的路径越出工作区根目录: {display_label!r}")
 
-    if has_ntfs_ads(str(resolved), allow_windows_drive=True):
+    if _is_windows() and has_ntfs_ads(str(resolved), allow_windows_drive=True):
         raise PathTraversalError(f"解析后的路径包含非法 NTFS ADS: {display_label!r}")
 
     return resolved

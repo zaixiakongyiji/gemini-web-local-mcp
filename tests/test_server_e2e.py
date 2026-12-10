@@ -6,6 +6,7 @@ import asyncio
 import json
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -110,7 +111,7 @@ async def test_full_server_security_and_tool_roundtrips(
         repo_dir,
         description="E2E demo repository",
         set_default=True,
-        tasks={"echo": {"argv": ["python", "-c", "print('TASK-OK-123')"], "description": "Print marker"}},
+        tasks={"echo": {"argv": [sys.executable, "-c", "print('TASK-OK-123')"], "description": "Print marker"}},
     )
     secret = registry.get_secret()
 
