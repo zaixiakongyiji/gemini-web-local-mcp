@@ -5,6 +5,7 @@
   "max_output_chars": 60000,
   "allow_git_push": false,
   "ripgrep_path": null,
+  "public_hostname": null,
   "allowed_hosts": [],
   "sensitive_globs": [
     ".env",

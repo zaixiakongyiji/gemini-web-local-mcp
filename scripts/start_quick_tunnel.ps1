@@ -1,16 +1,21 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    一键启动 gemini-web-local-mcp 本地服务与 Cloudflare Quick Tunnel（trycloudflare.com）。
+    一键启动 gemini-web-local-mcp 本地服务与 Cloudflare 隧道（支持免费 trycloudflare.com 临时隧道与自有固定域名隧道）。
 
 .DESCRIPTION
     自动检测项目虚拟环境、workspaces.json 配置文件、端口占用情况与 cloudflared 可执行文件，
-    并拉起本地 Streamable HTTP MCP 服务及 HTTPS 临时公网隧道。
+    并拉起本地 Streamable HTTP MCP 服务及 HTTPS 公网隧道：
+    - 默认模式：启动免费 trycloudflare.com 临时隧道（--quick-tunnel）
+    - 自有域名 Named Tunnel：指定 -NamedTunnel <NAME_OR_UUID>（可配合 -PublicHostname）
+    - 自有域名 Zero Trust Token：指定 -TunnelToken <TOKEN>（可配合 -PublicHostname）
 
 .EXAMPLE
     .\scripts\start_quick_tunnel.ps1
     .\scripts\start_quick_tunnel.ps1 -Port 18766
     .\scripts\start_quick_tunnel.ps1 -RotateSecret
+    .\scripts\start_quick_tunnel.ps1 -TunnelToken $env:CLOUDFLARE_TUNNEL_TOKEN -PublicHostname mcp.example.com
+    .\scripts\start_quick_tunnel.ps1 -NamedTunnel gemini-local-mcp -PublicHostname mcp.example.com
 #>
 [CmdletBinding()]
 param(
@@ -18,6 +23,9 @@ param(
     [string]$BindHost = "127.0.0.1",
     [string]$Config = "",
     [string]$Cloudflared = "",
+    [string]$PublicHostname = "",
+    [string]$NamedTunnel = "",
+    [string]$TunnelToken = "",
     [switch]$RotateSecret
 )
 
@@ -110,21 +118,40 @@ if (-not (Test-Path $EffectiveConfig)) {
     Write-Host "  .\.venv\Scripts\gemini-web-local-mcp.exe workspace add demo C:\Projects\demo-app --default" -ForegroundColor Cyan
 }
 
+if ($NamedTunnel -and $TunnelToken) {
+    Write-Host "[错误] -NamedTunnel 与 -TunnelToken 不能同时指定，请仅选择其中一种固定域名隧道模式。" -ForegroundColor Red
+    exit 1
+}
+
 # 组装启动参数
 $ServeArgs = @(
     "serve",
     "--host", $BindHost,
     "--port", "$Port",
     "--config", $EffectiveConfig,
-    "--quick-tunnel",
     "--cloudflared", $ResolvedCloudflared
 )
+
+if ($NamedTunnel) {
+    $ServeArgs += @("--named-tunnel", $NamedTunnel)
+    $TunnelModeLabel = "Cloudflare Named Tunnel ($NamedTunnel)"
+} elseif ($TunnelToken) {
+    $ServeArgs += @("--tunnel-token", $TunnelToken)
+    $TunnelModeLabel = "Cloudflare Zero Trust Token 隧道"
+} else {
+    $ServeArgs += "--quick-tunnel"
+    $TunnelModeLabel = "trycloudflare.com 临时隧道"
+}
+
+if ($PublicHostname) {
+    $ServeArgs += @("--public-hostname", $PublicHostname)
+}
 
 if ($RotateSecret) {
     $ServeArgs += "--rotate-secret"
 }
 
-Write-Host "[启动] 正在拉起 gemini-web-local-mcp (${BindHost}:${Port}) 与 trycloudflare.com 临时隧道..." -ForegroundColor Green
+Write-Host "[启动] 正在拉起 gemini-web-local-mcp (${BindHost}:${Port}) 与 ${TunnelModeLabel}..." -ForegroundColor Green
 Write-Host "[提示] 启动期间可另开终端执行 workspace add/remove 动态调整已注册项目，无需重启隧道。" -ForegroundColor DarkGray
 
 Push-Location $RepoRoot

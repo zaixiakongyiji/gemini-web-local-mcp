@@ -10,8 +10,9 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # 默认敏感路径过滤规则（读写双向拦截；.env.example 在 security.py 中显式放行）
 DEFAULT_SENSITIVE_GLOBS: list[str] = [
@@ -85,9 +86,43 @@ class BridgeConfig(BaseModel):
     max_output_chars: int = Field(default=60000, ge=1000)
     allow_git_push: bool = False
     ripgrep_path: str | None = None
+    public_hostname: str | None = None
     allowed_hosts: list[str] = Field(default_factory=list)
     sensitive_globs: list[str] = Field(default_factory=lambda: list(DEFAULT_SENSITIVE_GLOBS))
     workspaces: dict[str, WorkspaceEntry] = Field(default_factory=dict)
+
+    @field_validator("public_hostname", mode="before")
+    @classmethod
+    def _normalize_public_hostname(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("public_hostname 必须为字符串或 null")
+        return normalize_public_hostname(value)
+
+
+def normalize_public_hostname(value: str | None) -> str | None:
+    """规范化自定义公网域名：剥离 http(s)://、路径与尾部斜杠，保留小写 host 或 host:port。"""
+    if value is None:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+
+    candidate = raw if "://" in raw else f"https://{raw}"
+    parsed = urlsplit(candidate)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"非法 public_hostname 协议头 {value!r}：仅支持域名或 http(s):// URL")
+
+    netloc = parsed.netloc.strip().rstrip(".")
+    if not netloc or "@" in netloc or any(ch.isspace() for ch in netloc):
+        raise ValueError(f"非法 public_hostname {value!r}：请提供干净的域名（如 mcp.example.com）")
+    if not parsed.hostname:
+        raise ValueError(f"非法 public_hostname {value!r}：缺少有效主机名")
+
+    # 显式访问 port 以触发非法端口校验（非数字或越界时抛出 ValueError）
+    _ = parsed.port
+    return netloc.lower()
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -373,6 +408,7 @@ __all__ = [
     "generate_bridge_secret",
     "init_config_file",
     "load_or_create_secret",
+    "normalize_public_hostname",
     "remove_workspace",
     "validate_workspace_alias",
 ]

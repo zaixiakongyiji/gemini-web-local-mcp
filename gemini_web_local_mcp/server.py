@@ -12,7 +12,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 
 from gemini_web_local_mcp import __version__
-from gemini_web_local_mcp.config import WorkspaceRegistry
+from gemini_web_local_mcp.config import WorkspaceRegistry, normalize_public_hostname
 from gemini_web_local_mcp.jobs import JobManager
 from gemini_web_local_mcp.schema_utils import flatten_fastmcp_tool_schemas
 from gemini_web_local_mcp.security import AuditLogger
@@ -42,6 +42,14 @@ SERVER_INSTRUCTIONS = (
 ASGIApp = Callable[[dict[str, Any], Callable[[], Awaitable[dict[str, Any]]], Callable[[dict[str, Any]], Awaitable[None]]], Awaitable[None]]
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1"})
+_DEFAULT_LOOPBACK_ALLOWED_HOSTS: tuple[str, ...] = (
+    "127.0.0.1",
+    "127.0.0.1:*",
+    "localhost",
+    "localhost:*",
+    "[::1]",
+    "[::1]:*",
+)
 _PROXY_HEADER_NAMES: frozenset[bytes] = frozenset({b"cf-connecting-ip", b"x-forwarded-for"})
 
 
@@ -73,6 +81,34 @@ async def _send_json_200(send: Callable[[dict[str, Any]], Awaitable[None]], payl
     await send({"type": "http.response.body", "body": body, "more_body": False})
 
 
+def _resolve_effective_allowed_hosts(
+    registry: WorkspaceRegistry,
+    *,
+    allowed_hosts: list[str] | None,
+    public_hostname: str | None,
+) -> list[str]:
+    """合并计算 DNS Rebinding 允许主机列表（自定义域名自动锁定并保留本机回环访问）。"""
+    normalized_override = normalize_public_hostname(public_hostname)
+    if allowed_hosts is not None:
+        hosts = [h.strip() for h in allowed_hosts if h and h.strip()]
+        effective_public = normalized_override
+    else:
+        hosts = [h.strip() for h in registry.config.allowed_hosts if h and h.strip()]
+        effective_public = (
+            normalized_override
+            if normalized_override is not None
+            else registry.config.public_hostname
+        )
+
+    if effective_public:
+        merged: list[str] = []
+        for item in [*hosts, effective_public, *_DEFAULT_LOOPBACK_ALLOWED_HOSTS]:
+            if item not in merged:
+                merged.append(item)
+        return merged
+    return hosts
+
+
 def _build_transport_security(allowed_hosts: list[str] | None) -> TransportSecuritySettings:
     """根据配置构建 DNS Rebinding 保护策略（默认放行临时隧道域名，固定域名可显式锁定）。"""
     cleaned = [h.strip() for h in (allowed_hosts or []) if h and h.strip()]
@@ -91,6 +127,7 @@ def create_mcp_server(
     job_manager: JobManager | None = None,
     audit_logger: AuditLogger | None = None,
     allowed_hosts: list[str] | None = None,
+    public_hostname: str | None = None,
 ) -> FastMCP:
     """组装注册全部 15 个工具、扁平化 Schema 且预置 4200s 会话池的 FastMCP 实例。"""
     effective_secret = secret if (secret is not None and secret.strip()) else registry.get_secret()
@@ -102,7 +139,11 @@ def create_mcp_server(
     )
     effective_audit_logger.add_secret(effective_secret)
 
-    effective_allowed_hosts = allowed_hosts if allowed_hosts is not None else registry.config.allowed_hosts
+    effective_allowed_hosts = _resolve_effective_allowed_hosts(
+        registry,
+        allowed_hosts=allowed_hosts,
+        public_hostname=public_hostname,
+    )
     transport_security = _build_transport_security(effective_allowed_hosts)
 
     mcp = FastMCP(
@@ -253,6 +294,7 @@ def create_asgi_app(
     job_manager: JobManager | None = None,
     audit_logger: AuditLogger | None = None,
     allowed_hosts: list[str] | None = None,
+    public_hostname: str | None = None,
     mcp: FastMCP | None = None,
 ) -> SecretPathASGIMiddleware:
     """构建可直接交由 Uvicorn 运行的纯 ASGI 应用。"""
@@ -263,6 +305,7 @@ def create_asgi_app(
             job_manager=job_manager,
             audit_logger=audit_logger,
             allowed_hosts=allowed_hosts,
+            public_hostname=public_hostname,
         )
 
     effective_secret: str = (

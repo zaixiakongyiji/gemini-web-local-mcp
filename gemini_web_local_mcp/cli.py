@@ -1,4 +1,4 @@
-"""gemini-web-local-mcp 命令行入口：初始化、工作区热管理与内置 trycloudflare 快速隧道启动器。"""
+"""gemini-web-local-mcp 命令行入口：初始化、工作区热管理与内置 Cloudflare 隧道启动器。"""
 
 from __future__ import annotations
 
@@ -21,11 +21,37 @@ from gemini_web_local_mcp.config import (
     DEFAULT_CONFIG_FILENAME,
     WorkspaceRegistry,
     init_config_file,
+    normalize_public_hostname,
 )
 from gemini_web_local_mcp.server import create_asgi_app
 
 # 匹配 cloudflared 输出的 trycloudflare.com 临时公网地址
 _TRYCLOUDFLARE_RE = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+DEFAULT_TUNNEL_TOKEN_ENV = "CLOUDFLARE_TUNNEL_TOKEN"
+
+
+def _mask_sensitive_text(text: str, secrets_to_mask: Sequence[str]) -> str:
+    """脱敏子进程输出中的敏感密钥或 Tunnel Token。"""
+    masked = text
+    for item in secrets_to_mask:
+        if item:
+            masked = masked.replace(item, "[REDACTED]")
+    return masked
+
+
+def _format_custom_domain_banner(public_hostname: str, secret: str) -> str:
+    """格式化自有固定域名的 Gemini 连接器完整地址横幅。"""
+    full_url = f"https://{public_hostname}/mcp/{secret}"
+    return (
+        "\n"
+        + "=" * 72
+        + "\n[固定域名已就绪] Gemini 网页端自定义 MCP 连接地址：\n"
+        + f"  {full_url}\n"
+        + f"  Auth: None | DNS Rebinding Host 已锁定到 {public_hostname}（保留本机回环）\n"
+        + "  支持免重启执行 `workspace add/remove` 热更新工作区\n"
+        + "=" * 72
+        + "\n"
+    )
 
 
 def _configure_stdio_utf8() -> None:
@@ -125,9 +151,102 @@ def _start_quick_tunnel(
                 )
                 print(banner, flush=True)
             elif "ERR" in line or "failed" in line.lower():
-                print(f"[cloudflared] {line}", file=sys.stderr, flush=True)
+                safe_line = _mask_sensitive_text(line, (secret,))
+                print(f"[cloudflared] {safe_line}", file=sys.stderr, flush=True)
 
     watcher = threading.Thread(target=_watch_output, name="cloudflared-watcher", daemon=True)
+    watcher.start()
+    return proc, watcher
+
+
+def _start_named_tunnel(
+    cloudflared_bin: str,
+    *,
+    tunnel_name: str,
+    secret: str,
+) -> tuple[subprocess.Popen[str], threading.Thread]:
+    """启动 Cloudflare Named Tunnel（本地凭证/config.yml 模式）。"""
+    cmd = [
+        cloudflared_bin,
+        "tunnel",
+        "--protocol",
+        "http2",
+        "--no-autoupdate",
+        "run",
+        tunnel_name,
+    ]
+    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        shell=False,
+        creationflags=creationflags,
+    )
+
+    def _watch_output() -> None:
+        connected = False
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = _mask_sensitive_text(raw_line.rstrip(), (secret,))
+            if not connected and "registered tunnel connection" in line.lower():
+                connected = True
+                print("[cloudflared] Named Tunnel 已成功连接到 Cloudflare 边缘节点。", flush=True)
+            elif "ERR" in line or "failed" in line.lower():
+                print(f"[cloudflared] {line}", file=sys.stderr, flush=True)
+
+    watcher = threading.Thread(target=_watch_output, name="cloudflared-named-watcher", daemon=True)
+    watcher.start()
+    return proc, watcher
+
+
+def _start_token_tunnel(
+    cloudflared_bin: str,
+    *,
+    token: str,
+    secret: str,
+) -> tuple[subprocess.Popen[str], threading.Thread]:
+    """启动 Cloudflare Zero Trust Token 隧道（Token 仅通过环境变量 TUNNEL_TOKEN 传递）。"""
+    cmd = [
+        cloudflared_bin,
+        "tunnel",
+        "--protocol",
+        "http2",
+        "--no-autoupdate",
+        "run",
+    ]
+    child_env = os.environ.copy()
+    child_env["TUNNEL_TOKEN"] = token
+    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        shell=False,
+        env=child_env,
+        creationflags=creationflags,
+    )
+
+    def _watch_output() -> None:
+        connected = False
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = _mask_sensitive_text(raw_line.rstrip(), (token, secret))
+            if not connected and "registered tunnel connection" in line.lower():
+                connected = True
+                print("[cloudflared] Zero Trust Token 隧道已成功连接到 Cloudflare 边缘节点。", flush=True)
+            elif "ERR" in line or "failed" in line.lower():
+                print(f"[cloudflared] {line}", file=sys.stderr, flush=True)
+
+    watcher = threading.Thread(target=_watch_output, name="cloudflared-token-watcher", daemon=True)
     watcher.start()
     return proc, watcher
 
@@ -211,6 +330,58 @@ def _cmd_workspace_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
+    # 校验隧道模式互斥：最多只能激活一种内置隧道启动器
+    active_tunnel_modes: list[str] = []
+    if args.quick_tunnel:
+        active_tunnel_modes.append("--quick-tunnel")
+    if args.named_tunnel is not None:
+        active_tunnel_modes.append("--named-tunnel")
+    if args.tunnel_token is not None:
+        active_tunnel_modes.append("--tunnel-token")
+    if args.tunnel_token_env is not None:
+        active_tunnel_modes.append("--tunnel-token-env")
+
+    if len(active_tunnel_modes) > 1:
+        print(
+            f"[错误] 隧道模式参数互斥，不能同时指定：{'、'.join(active_tunnel_modes)}。"
+            "请仅选择其中一种（--quick-tunnel / --named-tunnel / --tunnel-token / --tunnel-token-env）。",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        cli_public_hostname = (
+            normalize_public_hostname(args.public_hostname)
+            if args.public_hostname is not None
+            else None
+        )
+    except ValueError as exc:
+        print(f"[错误] {exc}", file=sys.stderr)
+        return 1
+
+    resolved_named_tunnel: str | None = None
+    if args.named_tunnel is not None:
+        resolved_named_tunnel = args.named_tunnel.strip()
+        if not resolved_named_tunnel:
+            print("[错误] --named-tunnel 不能为空，请提供 Cloudflare Tunnel 名称或 UUID。", file=sys.stderr)
+            return 1
+
+    resolved_tunnel_token: str | None = None
+    if args.tunnel_token is not None:
+        resolved_tunnel_token = args.tunnel_token.strip()
+        if not resolved_tunnel_token:
+            print("[错误] --tunnel-token 不能为空。", file=sys.stderr)
+            return 1
+    elif args.tunnel_token_env is not None:
+        env_var_name = args.tunnel_token_env.strip() or DEFAULT_TUNNEL_TOKEN_ENV
+        resolved_tunnel_token = os.environ.get(env_var_name, "").strip()
+        if not resolved_tunnel_token:
+            print(
+                f"[错误] 未在环境变量 {env_var_name} 中检测到有效的 Cloudflare Tunnel Token。",
+                file=sys.stderr,
+            )
+            return 1
+
     if not _is_port_available(args.host, args.port):
         print(
             f"[错误] 本地端口 {args.host}:{args.port} 已被占用，请改用其他端口（例如 --port {args.port + 1}）。",
@@ -229,28 +400,78 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         print(f"[安全] 已轮换新的 256-bit 桥接密钥并写入 {registry.secret_path}", flush=True)
 
     allowed_hosts = list(args.allowed_hosts) if args.allowed_hosts else None
-    app = create_asgi_app(registry, secret=secret, allowed_hosts=allowed_hosts)
+    effective_public_hostname = (
+        cli_public_hostname
+        if cli_public_hostname is not None
+        else registry.config.public_hostname
+    )
+
+    if args.quick_tunnel and cli_public_hostname is None and allowed_hosts is None and registry.config.public_hostname:
+        print(
+            "[提示] 当前启用了 --quick-tunnel，本次将临时忽略 workspaces.json 中的 public_hostname 以放行 trycloudflare.com。",
+            flush=True,
+        )
+        effective_public_hostname = None
+        app = create_asgi_app(registry, secret=secret, allowed_hosts=[])
+    else:
+        app = create_asgi_app(
+            registry,
+            secret=secret,
+            allowed_hosts=allowed_hosts,
+            public_hostname=cli_public_hostname,
+        )
 
     tunnel_proc: subprocess.Popen[str] | None = None
-    if args.quick_tunnel:
+    if args.quick_tunnel or resolved_named_tunnel or resolved_tunnel_token:
         cf_bin = _find_cloudflared(args.cloudflared, base_dir=registry.base_dir)
         if not cf_bin:
             print(
-                "[错误] 启用了 --quick-tunnel 但未找到 cloudflared。\n"
-                "请安装 cloudflared（winget install Cloudflare.cloudflared）、放入 .tools/cloudflared.exe，"
-                "或通过 --cloudflared 指定路径。",
+                "[错误] 已启用内置 Cloudflare 隧道模式但未找到 cloudflared。\n"
+                "请安装 cloudflared（winget install Cloudflare.cloudflared 或 brew install cloudflared）、"
+                "放入 .tools/cloudflared(.exe)，或通过 --cloudflared 指定路径。",
                 file=sys.stderr,
             )
             return 1
-        print(f"[隧道] 正在通过 {cf_bin} 启动 trycloudflare.com HTTP/2 临时隧道...", flush=True)
-        tunnel_proc, _watcher = _start_quick_tunnel(
-            cf_bin,
-            local_host=args.host,
-            port=args.port,
-            secret=secret,
-        )
-    else:
+
+        if args.quick_tunnel:
+            print(f"[隧道] 正在通过 {cf_bin} 启动 trycloudflare.com HTTP/2 临时隧道...", flush=True)
+            tunnel_proc, _watcher = _start_quick_tunnel(
+                cf_bin,
+                local_host=args.host,
+                port=args.port,
+                secret=secret,
+            )
+        elif resolved_named_tunnel:
+            print(
+                f"[隧道] 正在通过 {cf_bin} 启动 Cloudflare Named Tunnel ({resolved_named_tunnel})...",
+                flush=True,
+            )
+            tunnel_proc, _watcher = _start_named_tunnel(
+                cf_bin,
+                tunnel_name=resolved_named_tunnel,
+                secret=secret,
+            )
+        elif resolved_tunnel_token:
+            print(
+                f"[隧道] 正在通过 {cf_bin} 启动 Cloudflare Zero Trust Token 隧道（Token 经环境变量 TUNNEL_TOKEN 注入）...",
+                flush=True,
+            )
+            tunnel_proc, _watcher = _start_token_tunnel(
+                cf_bin,
+                token=resolved_tunnel_token,
+                secret=secret,
+            )
+
+    if effective_public_hostname:
+        print(_format_custom_domain_banner(effective_public_hostname, secret), flush=True)
+    elif not args.quick_tunnel:
         print(f"[就绪] 本地 Streamable HTTP MCP 端点: http://{args.host}:{args.port}/mcp/{secret}", flush=True)
+        if resolved_named_tunnel or resolved_tunnel_token:
+            print(
+                "[提示] 可附加 --public-hostname mcp.example.com（或在 workspaces.json 中配置 public_hostname），"
+                "自动打印固定域名连接串并锁定 DNS Rebinding Host 白名单。",
+                flush=True,
+            )
 
     print(
         f"[服务] 监听 http://{args.host}:{args.port} | 回环健康检查: http://{args.host}:{args.port}/health | "
@@ -338,6 +559,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--port", type=int, default=18765, help="监听端口（默认 18765）")
     p_serve.add_argument("--config", default=DEFAULT_CONFIG_FILENAME, help="配置文件路径（默认 workspaces.json）")
     p_serve.add_argument("--quick-tunnel", action="store_true", help="自动拉起 cloudflared trycloudflare.com 临时隧道")
+    p_serve.add_argument(
+        "--named-tunnel",
+        default=None,
+        metavar="NAME_OR_UUID",
+        help="一键拉起 Cloudflare Named Tunnel（cloudflared tunnel --protocol http2 --no-autoupdate run <NAME_OR_UUID>）",
+    )
+    p_serve.add_argument(
+        "--tunnel-token",
+        default=None,
+        metavar="TOKEN",
+        help="一键拉起 Cloudflare Zero Trust Token 隧道（Token 经环境变量 TUNNEL_TOKEN 注入子进程，不出现在命令行参数中）",
+    )
+    p_serve.add_argument(
+        "--tunnel-token-env",
+        nargs="?",
+        const=DEFAULT_TUNNEL_TOKEN_ENV,
+        default=None,
+        metavar="VAR",
+        help=f"从环境变量读取 Cloudflare Tunnel Token 启动隧道（默认读取 {DEFAULT_TUNNEL_TOKEN_ENV}）",
+    )
+    p_serve.add_argument(
+        "--public-hostname",
+        default=None,
+        metavar="DOMAIN",
+        help="自有固定公网域名（如 mcp.example.com；覆盖配置中的 public_hostname，自动锁定 allowed_hosts 并打印连接串）",
+    )
     p_serve.add_argument("--cloudflared", default=None, help="显式指定 cloudflared 可执行文件路径")
     p_serve.add_argument("--rotate-secret", action="store_true", help="轮换生成新的 256-bit 桥接密钥")
     p_serve.add_argument("--allowed-hosts", nargs="*", default=None, help="固定域名模式下显式允许的 Host 列表")
