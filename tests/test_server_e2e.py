@@ -167,7 +167,7 @@ async def test_full_server_security_and_tool_roundtrips(
                 assert get_session_id() is not None
 
                 tools_res = await session.list_tools()
-                assert len(tools_res.tools) == 16
+                assert len(tools_res.tools) == 15
 
                 # 2a. list_workspaces
                 ws_payload = _extract_json_text(await session.call_tool("list_workspaces", {}))

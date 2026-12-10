@@ -17,30 +17,6 @@
     ".git/hooks/**",
     ".git/config"
   ],
-  "blocked_window_processes": [
-    "bitwarden",
-    "1password",
-    "keepass",
-    "keepassxc",
-    "enpass",
-    "wechat",
-    "weixin",
-    "telegram",
-    "qq",
-    "tim",
-    "discord",
-    "signal"
-  ],
-  "blocked_window_titles": [
-    "incognito",
-    "inprivate",
-    "无痕",
-    "隐私",
-    "密码",
-    "password",
-    "vault",
-    "authenticator"
-  ],
   "workspaces": {
     "demo-app": {
       "path": "C:/Projects/demo-app",

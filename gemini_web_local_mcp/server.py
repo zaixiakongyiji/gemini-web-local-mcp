@@ -20,7 +20,6 @@ from gemini_web_local_mcp.tools_exec import register_exec_tools
 from gemini_web_local_mcp.tools_fs import register_fs_tools
 from gemini_web_local_mcp.tools_git import register_git_tools
 from gemini_web_local_mcp.tools_research import register_research_tools
-from gemini_web_local_mcp.tools_vision import register_vision_tools
 
 # 对齐 Google 云端 60 分钟 Mcp-Session-Id 复用池并留出 10 分钟安全余量
 SESSION_IDLE_TIMEOUT_SECONDS = 4200.0
@@ -93,7 +92,7 @@ def create_mcp_server(
     audit_logger: AuditLogger | None = None,
     allowed_hosts: list[str] | None = None,
 ) -> FastMCP:
-    """组装注册全部 16 个工具、扁平化 Schema 且预置 4200s 会话池的 FastMCP 实例。"""
+    """组装注册全部 15 个工具、扁平化 Schema 且预置 4200s 会话池的 FastMCP 实例。"""
     effective_secret = secret if (secret is not None and secret.strip()) else registry.get_secret()
     effective_job_manager = job_manager if job_manager is not None else JobManager()
     effective_audit_logger = (
@@ -115,11 +114,10 @@ def create_mcp_server(
         transport_security=transport_security,
     )
 
-    # 注册全部 16 个工具（8 只读 + 5 受控变更 + 3 高危）
+    # 注册全部 15 个工具（7 只读 + 5 受控变更 + 3 高危）
     register_fs_tools(mcp, registry, effective_audit_logger)
     register_git_tools(mcp, registry, effective_audit_logger)
     register_exec_tools(mcp, registry, effective_job_manager, effective_audit_logger)
-    register_vision_tools(mcp, registry, effective_audit_logger)
     register_research_tools(mcp, registry, effective_audit_logger)
 
     # 递归内联全部 $defs/$ref 并关闭 outputSchema

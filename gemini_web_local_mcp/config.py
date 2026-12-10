@@ -26,34 +26,6 @@ DEFAULT_SENSITIVE_GLOBS: list[str] = [
     ".git/config",
 ]
 
-# 默认截图敏感进程黑名单
-DEFAULT_BLOCKED_WINDOW_PROCESSES: list[str] = [
-    "bitwarden",
-    "1password",
-    "keepass",
-    "keepassxc",
-    "enpass",
-    "wechat",
-    "weixin",
-    "telegram",
-    "qq",
-    "tim",
-    "discord",
-    "signal",
-]
-
-# 默认截图敏感窗口标题关键词黑名单
-DEFAULT_BLOCKED_WINDOW_TITLES: list[str] = [
-    "incognito",
-    "inprivate",
-    "无痕",
-    "隐私",
-    "密码",
-    "password",
-    "vault",
-    "authenticator",
-]
-
 DEFAULT_CONFIG_FILENAME = "workspaces.json"
 DEFAULT_SECRET_FILENAME = ".bridge_secret"
 _ALIAS_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -115,12 +87,6 @@ class BridgeConfig(BaseModel):
     ripgrep_path: str | None = None
     allowed_hosts: list[str] = Field(default_factory=list)
     sensitive_globs: list[str] = Field(default_factory=lambda: list(DEFAULT_SENSITIVE_GLOBS))
-    blocked_window_processes: list[str] = Field(
-        default_factory=lambda: list(DEFAULT_BLOCKED_WINDOW_PROCESSES)
-    )
-    blocked_window_titles: list[str] = Field(
-        default_factory=lambda: list(DEFAULT_BLOCKED_WINDOW_TITLES)
-    )
     workspaces: dict[str, WorkspaceEntry] = Field(default_factory=dict)
 
 
@@ -397,8 +363,6 @@ def remove_workspace(config_path: Path | str, alias: str) -> bool:
 
 __all__ = [
     "BridgeConfig",
-    "DEFAULT_BLOCKED_WINDOW_PROCESSES",
-    "DEFAULT_BLOCKED_WINDOW_TITLES",
     "DEFAULT_CONFIG_FILENAME",
     "DEFAULT_SECRET_FILENAME",
     "DEFAULT_SENSITIVE_GLOBS",

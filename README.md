@@ -13,8 +13,7 @@
 - **纯项目级 Skill 渐进式加载**：自动扫描每个注册项目内的 `<workspace>/.agents/skills/*/SKILL.md`（兼容 `.agent/skills/`），在 `list_workspaces` 中返回精简 `name + description` 索引，按需由 `load_skill` 加载正文与附属参考文档。**绝不读取 `~/.gemini` 全局目录或任何本机凭据。**
 - **CRLF 安全原子补丁引擎**：`read_files` 返回原始字节 `sha256`、`encoding` 与 `CRLF`/`LF` 换行符；`apply_patch` 校验乐观锁、做 `LF` 归一化唯一匹配、自动还原原文件换行符与 UTF-8 BOM，并以同目录临时文件 `os.replace` 原子提交（失败整体回滚）。
 - **Win32 Job Object 进程树托管**：`run_task` / `run_command` 绑定 Win32 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）并重定向输出到临时日志文件，采用 Wait-Then-Background（≤40s）+ `poll_job` 增量轮询，彻底解决孙进程孤儿锁文件与管道继承死锁。
-- **自包含离屏窗口截图**：纯 `ctypes` + `Pillow` 实现 Win32 `PrintWindow` 客户区离屏捕获，无 `mss` 全屏回退、内置密码管理器/IM/隐私标签页黑名单，防止跨窗口泄密。
-- **`@Deep research` 闭环**：后台研究期间可零弹窗调用全部 8 个只读工具读源码、查 Git 与加载项目 Skill，研究结束后通过 `submit_research_report` 将完整 Markdown 报告与引用元数据落盘到本地收件箱。
+- **`@Deep research` 闭环**：后台研究期间可零弹窗调用全部 7 个只读工具读源码、查 Git 与加载项目 Skill，研究结束后通过 `submit_research_report` 将完整 Markdown 报告与引用元数据落盘到本地收件箱。
 
 ---
 
@@ -39,7 +38,6 @@ flowchart LR
         PS["ProjectSkills (<workspace>/.agents/skills)"]
         FS["工作区沙箱 & CRLF 原子补丁引擎"]
         Exec["Win32 Job Object 进程树 & 文件增量轮询"]
-        Vis["Win32 PrintWindow 离屏截图 (隐私黑名单)"]
         Rep["Deep Research Markdown 落盘收件箱"]
     end
 
@@ -49,7 +47,6 @@ flowchart LR
     WS --> PS
     WS --> FS
     WS --> Exec
-    Schema --> Vis
     WS --> Rep
 ```
 
@@ -60,7 +57,7 @@ flowchart LR
 ### 环境要求
 
 - Python `>= 3.11`（推荐使用 [`uv`](https://docs.astral.sh/uv/)）
-- Windows 10/11（进程树托管与离屏窗口截图针对 Windows 原生优化；核心文件、Git、Skill 与协议能力跨平台兼容）
+- Windows 10/11（进程树托管针对 Windows 原生优化；核心文件、Git、Skill 与协议能力跨平台兼容）
 - [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)（支持 `winget install Cloudflare.cloudflared`，或手动放入仓库内 `.tools/cloudflared.exe`）
 - 可选：[`ripgrep (rg)`](https://github.com/BurntSushi/ripgrep)（未安装时 `search_code` 会自动回退到 `git grep` 或纯 Python UTF-8 扫描）
 
@@ -111,7 +108,7 @@ https://<random-subdomain>.trycloudflare.com/mcp/<256-bit-secret>
 2. **名称** 填写 `Gemini Web Local MCP`。
 3. **服务器地址（URL）** 粘贴终端输出的完整 `https://*.trycloudflare.com/mcp/<secret>`。
 4. **身份验证（Auth）** 选择 **None / 无**（鉴权由 256-bit 高熵密钥路径完成）。
-5. 保存后即可看到全部 **16 个工具**同步成功。打开新对话，在输入框挂载 `@Gemini Web Local MCP`（或直接让 Gemini 查看已注册工作区）即可开始协作。
+5. 保存后即可看到全部 **15 个工具**同步成功。打开新对话，在输入框挂载 `@Gemini Web Local MCP`（或直接让 Gemini 查看已注册工作区）即可开始协作。
 
 ---
 
@@ -198,18 +195,17 @@ Gemini 网页端的 `@Deep research` 在后台研究阶段能够自主调用标�
 
 ---
 
-## 16 个工具权限分级表
+## 15 个工具权限分级表
 
 | 权限分层与 `ToolAnnotations` | 工具名 | 功能与安全边界 |
 |---|---|---|
-| **只读感知层（8 个）**<br>`readOnlyHint=True`<br>`destructiveHint=False`<br>零弹窗静默直通，支持 `@Deep research` 自主调用 | `list_workspaces` | 列出已注册工作区别名、说明、当前 Git 分支、预设 `tasks` 与项目级 `project_skills` 摘要 |
+| **只读感知层（7 个）**<br>`readOnlyHint=True`<br>`destructiveHint=False`<br>零弹窗静默直通，支持 `@Deep research` 自主调用 | `list_workspaces` | 列出已注册工作区别名、说明、当前 Git 分支、预设 `tasks` 与项目级 `project_skills` 摘要 |
 | | `load_skill` | 读取指定工作区内 `.agents/skills/<name>/SKILL.md` 或同目录附属参考文档 |
 | | `list_dir` | 限深度目录树浏览（默认折叠 `.git`、`node_modules`、`.venv`、`__pycache__`、`dist`、`target` 等） |
 | | `search_code` | 代码正则/文本检索：自动发现 `rg`（`config` → `PATH` → IDE 内置 `@vscode/ripgrep`），依次回退 `git grep` 与纯 Python UTF-8 扫描 |
 | | `read_files` | 单次批量读取多个文件或指定行区间，返回带行号文本、原始字节 `sha256`、`encoding` 与 `CRLF`/`LF` |
 | | `git_inspect` | `shell=False` + `--` 参数隔离，安全查询 `status`、`diff`、`log`、`show`、`branches` |
 | | `poll_job` | 按 `job_id` + 字节 `offset` 阻塞最多 `30s` 拉取后台任务增量日志 |
-| | `window_screenshot` | `action="list" \| "capture"`；Win32 `PrintWindow` 离屏截取非敏感桌面窗口，返回图文 `CallToolResult` |
 | **受控变更层（5 个）**<br>`readOnlyHint=False`<br>`destructiveHint=False`<br>网页端支持「始终允许」 | `apply_patch` | 多文件多 hunk 原子补丁：校验 `expected_sha256`、`LF` 归一化唯一匹配、保持原 `CRLF`/`LF` 与 BOM，失败整体回滚 |
 | | `write_file` | 创建新文件，或凭 `overwrite=True` + `expected_sha256` 原子覆写现有文件 |
 | | `run_task` | 仅允许执行 `workspaces.json` 中预设的 `tasks` 命令（Wait-Then-Background ≤40s） |
@@ -226,7 +222,6 @@ Gemini 网页端的 `@Deep research` 在后台研究阶段能够自主调用标�
 - **256-bit 路径密钥 + 静默 404**：密钥存储在 `.bridge_secret`（已 gitignore），支持 `--rotate-secret` 随时轮换；路径校验使用 `hmac.compare_digest`，错路径直接返回空 body `404` 且**不返回 `WWW-Authenticate` 响应头**，降低扫描暴露面。
 - **纯回环 `/health`**：仅当直连客户端为 `127.0.0.1` / `::1` 且请求不含 `CF-Connecting-IP` 与 `X-Forwarded-For` 时才返回健康状态，经隧道转发的公网访问一律返回空 `404`。
 - **工作区路径沙箱**：阻断 `..` 穿越、软链接/目录联接逃逸（强制 `resolved.is_relative_to(ws_root)`）、Windows 保留设备名（`CON`/`NUL`/`COM1` 等）与 NTFS ADS（`:stream`）；读写双向拦截 `.env`、`.env.*`（放行 `.env.example`）、`*.pem`/`*.key`/`*.pfx`、`id_rsa*`/`id_ed25519*`、`.git/hooks/**`、`.git/config`。
-- **离屏截图防泄密**：绝不使用全屏截屏（无 `mss` 依赖），仅捕获目标窗口客户区并检测全黑帧报错，默认过滤密码管理器、常见即时通讯软件及含 `Incognito`/`InPrivate`/`无痕`/`密码`/`Vault` 等敏感标题窗口。
 - **输出熔断与脱敏审计**：单次文本输出上限 `60,000` 字符防止撑爆上下文；工具调用与请求事件自动脱敏密钥后写入 `logs/audit.jsonl`。
 
 ---
@@ -241,19 +236,13 @@ Gemini 网页端的 `@Deep research` 在后台研究阶段能够自主调用标�
 ### 2. 首次点击「始终允许」后自动续写偶发提示工具未挂载
 对受控变更类工具（如 `apply_patch`、`run_task`）点击网页端的 **始终允许（Always allow）** 后，若自动续写的那一轮偶发提示工具未挂载，在当前对话重新输入 `@Gemini Web Local MCP` 再发一次指令即可立即恢复；此后该工具跨全新对话均可免审批静默直通。
 
-### 3. `window_screenshot` 与 Gemini 网页端 `ImageContent` 透传现状
-服务端已严格按照 MCP 规范返回 `[TextContent, ImageContent(mimeType="image/jpeg")]`（在支持多模态图片块的标准 MCP 客户端中可直接看图）。但在当前 Gemini 网页端 Custom Connectors 通道下，云端仅向模型透传了 `TextContent` JSON 元数据，会丢弃 `ImageContent` 图片块——待 Google 后续开放网页端 MCP 图片块透传后无需修改代码即可自动生效。
-
-### 4. `window_screenshot` 提示目标窗口已最小化或渲染为全黑帧
-出于防跨窗口泄密设计，本工具严格只使用 Win32 `PrintWindow` 离屏抓取单个窗口，**绝不回退到物理全屏截图**。若窗口处于最小化状态或启用了独占硬件加速层，请先在桌面还原/取消最小化目标窗口后重试。
-
-### 5. 端口 `18765` 被占用
+### 3. 端口 `18765` 被占用
 改用其他本地端口即可，例如：
 ```powershell
 .\scripts\start_quick_tunnel.ps1 -Port 18766
 ```
 
-### 6. `trycloudflare.com` 隧道频繁重连或握手超时
+### 4. `trycloudflare.com` 隧道频繁重连或握手超时
 确认未使用默认 QUIC（UDP）协议——直接通过 `gemini-web-local-mcp serve --quick-tunnel` 或 `scripts/start_quick_tunnel.ps1` 启动，会自动传入 `--protocol http2 --no-autoupdate` 走 TCP HTTP/2 通道。
 
 ---

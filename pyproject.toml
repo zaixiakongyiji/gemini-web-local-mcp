@@ -17,7 +17,6 @@ dependencies = [
     "uvicorn>=0.40.0",
     "starlette>=1.0.0",
     "pydantic>=2.10.0",
-    "Pillow>=12.0.0",
     "send2trash>=1.8.3",
 ]
 
