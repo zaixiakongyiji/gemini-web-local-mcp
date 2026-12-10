@@ -3,7 +3,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MCP 2025-11-25 Streamable HTTP](https://img.shields.io/badge/MCP-2025--11--25%20Streamable%20HTTP-0F766E)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B)](./LICENSE)
-[![Platform: Windows | macOS | Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-4F46E5)](#接入模式一3-分钟零域名快速启动cloudflare-免费-trycloudflarecom)
+[![Platform: Windows (tested) | macOS & Linux (experimental)](https://img.shields.io/badge/Platform-Windows%20%28tested%29%20%7C%20macOS%20%26%20Linux%20%28experimental%29-4F46E5)](#接入模式一3-分钟零域名快速启动cloudflare-免费-trycloudflarecom)
 
 将 **Gemini 网页端 / 手机端（含 `@Deep research`）** 安全桥接到本机开发环境的 **Streamable HTTP（`2025-11-25`）MCP 服务**。
 
@@ -133,6 +133,8 @@ winget install Cloudflare.cloudflared
 ```
 
 ### macOS / Linux（Bash / Zsh）
+
+> **兼容性说明**：服务端已实现 POSIX 进程组（`/bin/sh` + `os.killpg`）与跨平台回收站分支，但目前仅在 Windows 10/11 完成全量真机测试，macOS / Linux 处于实验性兼容状态（需自行通过包管理器安装 `cloudflared`；路径沙箱默认统一拦截冒号 `:` 与 Windows 保留设备名）。
 
 ```bash
 # 1. 克隆仓库并安装依赖
