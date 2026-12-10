@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gemini-web-local-mcp"
+version = "0.1.0"
+description = "Local workspace MCP bridge for Gemini Web/Mobile and Deep Research over Streamable HTTP."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "zaixiakongyiji" },
+]
+dependencies = [
+    "mcp>=1.27.0,<2.0.0",
+    "uvicorn>=0.40.0",
+    "starlette>=1.0.0",
+    "pydantic>=2.10.0",
+    "Pillow>=12.0.0",
+    "send2trash>=1.8.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.28.0",
+]
+
+[project.scripts]
+gemini-web-local-mcp = "gemini_web_local_mcp.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gemini_web_local_mcp*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

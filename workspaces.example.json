@@ -1,0 +1,61 @@
+{
+  "default_workspace": "demo-app",
+  "reports_dir": "reports",
+  "audit_log_path": "logs/audit.jsonl",
+  "max_output_chars": 60000,
+  "allow_git_push": false,
+  "ripgrep_path": null,
+  "allowed_hosts": [],
+  "sensitive_globs": [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "id_rsa*",
+    "id_ed25519*",
+    ".git/hooks/**",
+    ".git/config"
+  ],
+  "blocked_window_processes": [
+    "bitwarden",
+    "1password",
+    "keepass",
+    "keepassxc",
+    "enpass",
+    "wechat",
+    "weixin",
+    "telegram",
+    "qq",
+    "tim",
+    "discord",
+    "signal"
+  ],
+  "blocked_window_titles": [
+    "incognito",
+    "inprivate",
+    "无痕",
+    "隐私",
+    "密码",
+    "password",
+    "vault",
+    "authenticator"
+  ],
+  "workspaces": {
+    "demo-app": {
+      "path": "C:/Projects/demo-app",
+      "description": "示例本地项目（替换为你的实际项目目录，支持免重启热重载）",
+      "allow_git_push": false,
+      "tasks": {
+        "test": {
+          "argv": ["pytest", "-q"],
+          "description": "运行单元测试"
+        },
+        "lint": {
+          "argv": ["ruff", "check", "."],
+          "description": "执行代码静态检查"
+        }
+      }
+    }
+  }
+}
